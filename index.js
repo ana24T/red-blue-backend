@@ -3,6 +3,8 @@ const cors = require('cors');
 const mongoose = require('mongoose');
 require('dotenv').config();
 
+const gameRoutes = require('./routes/gameRoutes');
+
 const app = express();
 const PORT = process.env.PORT || 5000;
 
@@ -21,6 +23,8 @@ mongoose
 app.get('/', (req, res) => {
   res.json({ message: 'Serverul Red-Blue functioneaza!' });
 });
+
+app.use('/api/games', gameRoutes);
 
 app.listen(PORT, () => {
   console.log(`Serverul ruleaza pe http://localhost:${PORT}`);
