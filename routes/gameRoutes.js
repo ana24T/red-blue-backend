@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const express = require('express');
 const Game = require('../models/Game');
+const { sanitizeGame } = require('../sockets/gameSocket');
 
 const router = express.Router();
 
@@ -49,7 +50,7 @@ router.post('/', async (req, res) => {
 
     await game.save();
 
-    return res.status(201).json(game);
+    return res.status(201).json(sanitizeGame(game));
   } catch (err) {
     return res.status(500).json({ error: 'Eroare la crearea jocului.' });
   }
@@ -96,7 +97,13 @@ router.post('/join', async (req, res) => {
 
     await game.save();
 
-    return res.status(200).json(game);
+    const sanitized = sanitizeGame(game);
+    const io = req.app.get('io');
+    if (io) {
+      io.to(game.guid).emit('game_state', sanitized);
+    }
+
+    return res.status(200).json(sanitized);
   } catch (err) {
     return res.status(500).json({ error: 'Eroare la intrarea in joc.' });
   }
@@ -124,7 +131,7 @@ router.get('/', async (req, res) => {
     ]);
 
     return res.status(200).json({
-      games,
+      games: games.map(sanitizeGame),
       pagination: {
         total,
         page,
@@ -145,7 +152,7 @@ router.get('/:guid', async (req, res) => {
       return res.status(404).json({ error: 'Jocul nu a fost gasit.' });
     }
 
-    return res.status(200).json(game);
+    return res.status(200).json(sanitizeGame(game));
   } catch (err) {
     return res.status(500).json({ error: 'Eroare la preluarea datelor jocului.' });
   }

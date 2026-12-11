@@ -1,13 +1,25 @@
+const http = require('http');
 const express = require('express');
 const cors = require('cors');
 const mongoose = require('mongoose');
+const { Server } = require('socket.io');
 require('dotenv').config();
 
 const gameRoutes = require('./routes/gameRoutes');
+const { registerGameSockets } = require('./sockets/gameSocket');
 
 const app = express();
+const server = http.createServer(app);
 const PORT = process.env.PORT || 5000;
 
+const io = new Server(server, {
+  cors: {
+    origin: '*',
+    methods: ['GET', 'POST'],
+  },
+});
+
+app.set('io', io);
 app.use(cors());
 app.use(express.json());
 
@@ -26,6 +38,8 @@ app.get('/', (req, res) => {
 
 app.use('/api/games', gameRoutes);
 
-app.listen(PORT, () => {
+registerGameSockets(io);
+
+server.listen(PORT, () => {
   console.log(`Serverul ruleaza pe http://localhost:${PORT}`);
 });
