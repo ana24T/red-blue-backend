@@ -44,7 +44,7 @@ const gameSchema = new mongoose.Schema(
     },
     code: {
       type: String,
-      unique: true,
+      index: true,
       sparse: true,
       uppercase: true,
       minlength: 9,

@@ -17,8 +17,11 @@ async function generateUniqueCode() {
     for (let i = 0; i < 9; i++) {
       code += characters[crypto.randomInt(0, characters.length)];
     }
-    const existingGame = await Game.findOne({ code });
-    if (!existingGame) {
+    const existingActiveGame = await Game.findOne({
+      code,
+      status: { $in: ['waiting', 'in_progress'] },
+    });
+    if (!existingActiveGame) {
       exists = false;
     }
   }
@@ -71,14 +74,17 @@ router.post('/join', async (req, res) => {
     const normalizedCode = code.trim().toUpperCase();
     const normalizedName = playerName.trim();
 
-    const game = await Game.findOne({ code: normalizedCode });
+    const game = await Game.findOne({
+      code: normalizedCode,
+      status: { $in: ['waiting', 'in_progress'] },
+    });
 
     if (!game) {
+      const closedGame = await Game.findOne({ code: normalizedCode });
+      if (closedGame) {
+        return res.status(400).json({ error: 'Acest joc s-a incheiat deja.' });
+      }
       return res.status(404).json({ error: 'Nu a fost gasit niciun joc cu acest cod.' });
-    }
-
-    if (game.status === 'finished' || game.status === 'abandoned') {
-      return res.status(400).json({ error: 'Acest joc s-a incheiat deja.' });
     }
 
     if (game.status !== 'waiting' || (game.player2 && game.player2.name)) {
@@ -120,6 +126,10 @@ router.get('/', async (req, res) => {
         return res.status(400).json({ error: 'Status invalid pentru filtrare.' });
       }
       filter.status = req.query.status;
+    }
+
+    if (typeof req.query.code === 'string' && req.query.code.trim().length > 0) {
+      filter.code = req.query.code.trim().toUpperCase();
     }
 
     const [games, total] = await Promise.all([

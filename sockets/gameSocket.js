@@ -3,6 +3,32 @@ const Game = require('../models/Game');
 const VALID_ROLES = ['player1', 'player2'];
 const VALID_CHOICES = ['RED', 'BLUE'];
 
+function calculateRoundScores(player1Choice, player2Choice, roundNumber) {
+  const multiplier = roundNumber >= 9 ? 2 : 1;
+  let baseP1 = 0;
+  let baseP2 = 0;
+
+  if (player1Choice === 'RED' && player2Choice === 'RED') {
+    baseP1 = 3;
+    baseP2 = 3;
+  } else if (player1Choice === 'RED' && player2Choice === 'BLUE') {
+    baseP1 = -6;
+    baseP2 = 6;
+  } else if (player1Choice === 'BLUE' && player2Choice === 'RED') {
+    baseP1 = 6;
+    baseP2 = -6;
+  } else if (player1Choice === 'BLUE' && player2Choice === 'BLUE') {
+    baseP1 = -3;
+    baseP2 = -3;
+  }
+
+  return {
+    player1Points: baseP1 * multiplier,
+    player2Points: baseP2 * multiplier,
+    multiplier,
+  };
+}
+
 function sanitizeGame(gameDoc) {
   const game = gameDoc.toObject ? gameDoc.toObject() : { ...gameDoc };
 
@@ -78,7 +104,7 @@ function registerGameSockets(io) {
             player2Choice: null,
             player1Points: 0,
             player2Points: 0,
-            multiplier: 1,
+            multiplier: game.currentRound >= 9 ? 2 : 1,
           });
           currentRound = game.rounds[game.rounds.length - 1];
         }
@@ -93,6 +119,27 @@ function registerGameSockets(io) {
             return;
           }
           currentRound.player2Choice = choice;
+        }
+
+        if (currentRound.player1Choice && currentRound.player2Choice) {
+          const result = calculateRoundScores(
+            currentRound.player1Choice,
+            currentRound.player2Choice,
+            game.currentRound
+          );
+
+          currentRound.player1Points = result.player1Points;
+          currentRound.player2Points = result.player2Points;
+          currentRound.multiplier = result.multiplier;
+
+          game.player1.score += result.player1Points;
+          game.player2.score += result.player2Points;
+
+          if (game.currentRound >= 10) {
+            game.status = 'finished';
+          } else {
+            game.currentRound += 1;
+          }
         }
 
         await game.save();
