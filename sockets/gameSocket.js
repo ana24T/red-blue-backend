@@ -2,6 +2,7 @@ const Game = require('../models/Game');
 
 const VALID_ROLES = ['player1', 'player2'];
 const VALID_CHOICES = ['RED', 'BLUE'];
+const ABANDON_PENALTY = 24;
 
 function calculateRoundScores(player1Choice, player2Choice, roundNumber) {
   const multiplier = roundNumber >= 9 ? 2 : 1;
@@ -27,6 +28,46 @@ function calculateRoundScores(player1Choice, player2Choice, roundNumber) {
     player2Points: baseP2 * multiplier,
     multiplier,
   };
+}
+
+function applyAbandonPenalties(game, abandoningRole) {
+  for (let r = game.currentRound; r <= 10; r += 1) {
+    const multiplier = r >= 9 ? 2 : 1;
+    const points = 6 * multiplier;
+    const player1Points = abandoningRole === 'player1' ? -points : points;
+    const player2Points = abandoningRole === 'player2' ? -points : points;
+
+    const existingRound = game.rounds.find((item) => item.roundNumber === r);
+    if (!existingRound) {
+      game.rounds.push({
+        roundNumber: r,
+        player1Choice: null,
+        player2Choice: null,
+        player1Points,
+        player2Points,
+        multiplier,
+      });
+    } else {
+      existingRound.player1Choice = null;
+      existingRound.player2Choice = null;
+      existingRound.player1Points = player1Points;
+      existingRound.player2Points = player2Points;
+      existingRound.multiplier = multiplier;
+    }
+
+    game.player1.score += player1Points;
+    game.player2.score += player2Points;
+  }
+
+  if (abandoningRole === 'player1') {
+    game.player1.score -= ABANDON_PENALTY;
+  } else {
+    game.player2.score -= ABANDON_PENALTY;
+  }
+
+  game.status = 'abandoned';
+  game.abandonedBy = abandoningRole;
+  game.abandonedAt = new Date();
 }
 
 function sanitizeGame(gameDoc) {
@@ -148,10 +189,37 @@ function registerGameSockets(io) {
         socket.emit('game_error', { error: 'Eroare la salvarea alegerii.' });
       }
     });
+
+    socket.on('abandon_game', async ({ guid, role }) => {
+      try {
+        if (typeof guid !== 'string' || !VALID_ROLES.includes(role)) {
+          socket.emit('game_error', { error: 'Date invalide pentru abandonarea jocului.' });
+          return;
+        }
+
+        const game = await Game.findOne({ guid });
+        if (!game) {
+          socket.emit('game_error', { error: 'Jocul nu a fost gasit.' });
+          return;
+        }
+
+        if (game.status !== 'in_progress') {
+          socket.emit('game_error', { error: 'Doar jocurile in desfasurare pot fi abandonate.' });
+          return;
+        }
+
+        applyAbandonPenalties(game, role);
+        await game.save();
+        io.to(guid).emit('game_state', sanitizeGame(game));
+      } catch {
+        socket.emit('game_error', { error: 'Eroare la abandonarea jocului.' });
+      }
+    });
   });
 }
 
 module.exports = {
   registerGameSockets,
   sanitizeGame,
+  applyAbandonPenalties,
 };

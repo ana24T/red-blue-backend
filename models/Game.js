@@ -87,6 +87,15 @@ const gameSchema = new mongoose.Schema(
       type: [roundSchema],
       default: [],
     },
+    abandonedBy: {
+      type: String,
+      enum: ['player1', 'player2', null],
+      default: null,
+    },
+    abandonedAt: {
+      type: Date,
+      default: null,
+    },
   },
   {
     timestamps: true,
