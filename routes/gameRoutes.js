@@ -1,7 +1,11 @@
 const crypto = require('crypto');
 const express = require('express');
 const Game = require('../models/Game');
-const { sanitizeGame } = require('../sockets/gameSocket');
+const {
+  sanitizeGame,
+  clearDisconnectTimer,
+  checkExpiredDisconnects,
+} = require('../sockets/gameSocket');
 
 const router = express.Router();
 
@@ -87,6 +91,52 @@ router.post('/join', async (req, res) => {
       return res.status(404).json({ error: 'Nu a fost gasit niciun joc cu acest cod.' });
     }
 
+    const wasExpired = await checkExpiredDisconnects(game);
+    if (wasExpired) {
+      const io = req.app.get('io');
+      if (io) {
+        io.to(game.guid).emit('game_state', sanitizeGame(game));
+      }
+      return res.status(400).json({
+        error: 'Acest joc a fost abandonat deoarece timpul de reconectare a expirat.',
+      });
+    }
+
+    if (game.status === 'in_progress') {
+      let rejoinRole = null;
+
+      if (game.player1.name.toLowerCase() === normalizedName.toLowerCase()) {
+        rejoinRole = 'player1';
+      } else if (
+        game.player2 &&
+        game.player2.name &&
+        game.player2.name.toLowerCase() === normalizedName.toLowerCase()
+      ) {
+        rejoinRole = 'player2';
+      }
+
+      if (!rejoinRole) {
+        return res.status(400).json({ error: 'Acest joc are deja doi jucatori.' });
+      }
+
+      game[rejoinRole].disconnectedAt = null;
+      game[rejoinRole].reconnectDeadline = null;
+      clearDisconnectTimer(game.guid, rejoinRole);
+      await game.save();
+
+      const sanitized = sanitizeGame(game);
+      const io = req.app.get('io');
+      if (io) {
+        io.to(game.guid).emit('game_state', sanitized);
+      }
+
+      return res.status(200).json({
+        ...sanitized,
+        rejoined: true,
+        role: rejoinRole,
+      });
+    }
+
     if (game.status !== 'waiting' || (game.player2 && game.player2.name)) {
       return res.status(400).json({ error: 'Acest joc are deja doi jucatori.' });
     }
@@ -161,6 +211,8 @@ router.get('/:guid', async (req, res) => {
     if (!game) {
       return res.status(404).json({ error: 'Jocul nu a fost gasit.' });
     }
+
+    await checkExpiredDisconnects(game);
 
     return res.status(200).json(sanitizeGame(game));
   } catch (err) {

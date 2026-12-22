@@ -60,6 +60,14 @@ const gameSchema = new mongoose.Schema(
         type: Number,
         default: 0,
       },
+      disconnectedAt: {
+        type: Date,
+        default: null,
+      },
+      reconnectDeadline: {
+        type: Date,
+        default: null,
+      },
     },
     player2: {
       name: {
@@ -70,6 +78,14 @@ const gameSchema = new mongoose.Schema(
       score: {
         type: Number,
         default: 0,
+      },
+      disconnectedAt: {
+        type: Date,
+        default: null,
+      },
+      reconnectDeadline: {
+        type: Date,
+        default: null,
       },
     },
     status: {
