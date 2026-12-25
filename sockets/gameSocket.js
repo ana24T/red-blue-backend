@@ -1,12 +1,37 @@
+const crypto = require('crypto');
 const Game = require('../models/Game');
 
 const VALID_ROLES = ['player1', 'player2'];
 const VALID_CHOICES = ['RED', 'BLUE'];
+const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const ABANDON_PENALTY = 24;
 const RECONNECT_TIMEOUT_MS = 10 * 60 * 1000;
 
 const activeConnections = new Map();
 const disconnectTimers = new Map();
+const rematchRequests = new Map();
+const rematchCreatedGames = new Map();
+const rematchInProgress = new Set();
+
+function generateGameCode() {
+  let code = '';
+  for (let i = 0; i < 9; i += 1) {
+    const randomIndex = crypto.randomInt(0, CODE_CHARS.length);
+    code += CODE_CHARS[randomIndex];
+  }
+  return code;
+}
+
+async function generateUniqueCode() {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const code = generateGameCode();
+    const existing = await Game.exists({ code });
+    if (!existing) {
+      return code;
+    }
+  }
+  throw new Error('Nu s-a putut genera un cod unic.');
+}
 
 function getPlayerKey(guid, role) {
   return `${guid}:${role}`;
@@ -230,6 +255,13 @@ function registerGameSockets(io) {
 
         socket.join(guid);
         io.to(guid).emit('game_state', sanitizeGame(game));
+
+        const existingRematch = rematchRequests.get(guid);
+        if (existingRematch && existingRematch.size > 0) {
+          socket.emit('rematch_status', {
+            requestedBy: Array.from(existingRematch),
+          });
+        }
       } catch {
         socket.emit('game_error', { error: 'Eroare la conectarea in camera de joc.' });
       }
@@ -341,6 +373,101 @@ function registerGameSockets(io) {
         io.to(guid).emit('game_state', sanitizeGame(game));
       } catch {
         socket.emit('game_error', { error: 'Eroare la abandonarea jocului.' });
+      }
+    });
+
+    socket.on('request_rematch', async ({ guid, role }) => {
+      try {
+        if (typeof guid !== 'string' || !VALID_ROLES.includes(role)) {
+          socket.emit('game_error', { error: 'Date invalide pentru revansa.' });
+          return;
+        }
+
+        const existingNewGame = rematchCreatedGames.get(guid);
+        if (existingNewGame) {
+          socket.emit('rematch_started', existingNewGame);
+          return;
+        }
+
+        if (rematchInProgress.has(guid)) {
+          return;
+        }
+
+        const game = await Game.findOne({ guid });
+        if (!game) {
+          socket.emit('game_error', { error: 'Jocul nu a fost gasit.' });
+          return;
+        }
+
+        if (game.status !== 'finished' && game.status !== 'abandoned') {
+          socket.emit('game_error', {
+            error: 'Revansa este disponibila doar dupa incheierea meciului.',
+          });
+          return;
+        }
+
+        if (!game.player2?.name) {
+          socket.emit('game_error', {
+            error: 'Nu exista al doilea jucator pentru revansa.',
+          });
+          return;
+        }
+
+        if (!rematchRequests.has(guid)) {
+          rematchRequests.set(guid, new Set());
+        }
+
+        const requestedRoles = rematchRequests.get(guid);
+        requestedRoles.add(role);
+
+        io.to(guid).emit('rematch_status', {
+          requestedBy: Array.from(requestedRoles),
+        });
+
+        if (requestedRoles.has('player1') && requestedRoles.has('player2')) {
+          rematchInProgress.add(guid);
+          try {
+            const newGuid = crypto.randomUUID();
+            const newCode = await generateUniqueCode();
+
+            const newGame = new Game({
+              guid: newGuid,
+              code: newCode,
+              status: 'in_progress',
+              currentRound: 1,
+              player1: {
+                name: game.player1.name,
+                score: 0,
+              },
+              player2: {
+                name: game.player2.name,
+                score: 0,
+              },
+              rounds: [],
+            });
+
+            await newGame.save();
+
+            const payload = {
+              newGuid: newGame.guid,
+              code: newGame.code,
+              player1Name: newGame.player1.name,
+              player2Name: newGame.player2.name,
+            };
+
+            rematchCreatedGames.set(guid, payload);
+            rematchRequests.delete(guid);
+            setTimeout(() => {
+              rematchCreatedGames.delete(guid);
+            }, RECONNECT_TIMEOUT_MS);
+
+            io.to(guid).emit('rematch_started', payload);
+          } finally {
+            rematchInProgress.delete(guid);
+          }
+        }
+      } catch {
+        socket.emit('game_error', { error: 'Eroare la pornirea revansei.' });
       }
     });
 
