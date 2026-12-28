@@ -220,4 +220,24 @@ router.get('/:guid', async (req, res) => {
   }
 });
 
+router.delete('/:guid', async (req, res) => {
+  try {
+    const game = await Game.findOneAndDelete({ guid: req.params.guid });
+
+    if (!game) {
+      return res.status(404).json({ error: 'Jocul nu a fost gasit.' });
+    }
+
+    clearDisconnectTimer(game.guid, 'player1');
+    clearDisconnectTimer(game.guid, 'player2');
+
+    return res.status(200).json({
+      message: 'Jocul a fost sters cu succes.',
+      guid: game.guid,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: 'Eroare la stergerea jocului.' });
+  }
+});
+
 module.exports = router;
