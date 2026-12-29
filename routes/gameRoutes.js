@@ -204,6 +204,106 @@ router.get('/', async (req, res) => {
   }
 });
 
+router.get('/leaderboard', async (req, res) => {
+  try {
+    const limit = Math.min(50, Math.max(1, parseInt(req.query.limit, 10) || 20));
+
+    const [leaderboard, totalCompletedGames] = await Promise.all([
+      Game.aggregate([
+        {
+          $match: {
+            status: { $in: ['finished', 'abandoned'] },
+          },
+        },
+        {
+          $project: {
+            players: [
+              { name: '$player1.name', score: '$player1.score' },
+              { name: '$player2.name', score: '$player2.score' },
+            ],
+          },
+        },
+        { $unwind: '$players' },
+        {
+          $match: {
+            'players.name': { $type: 'string', $ne: '' },
+          },
+        },
+        {
+          $project: {
+            displayName: { $trim: { input: '$players.name' } },
+            normalizedName: { $toLower: { $trim: { input: '$players.name' } } },
+            score: { $ifNull: ['$players.score', 0] },
+          },
+        },
+        {
+          $match: {
+            normalizedName: { $ne: '' },
+          },
+        },
+        {
+          $group: {
+            _id: '$normalizedName',
+            name: { $first: '$displayName' },
+            gamesPlayed: { $sum: 1 },
+            wins: {
+              $sum: {
+                $cond: [{ $gt: ['$score', 0] }, 1, 0],
+              },
+            },
+            totalScore: { $sum: '$score' },
+            bestScore: { $max: '$score' },
+          },
+        },
+        {
+          $project: {
+            _id: 0,
+            name: 1,
+            gamesPlayed: 1,
+            wins: 1,
+            losses: { $subtract: ['$gamesPlayed', '$wins'] },
+            winRate: {
+              $round: [
+                {
+                  $multiply: [
+                    { $divide: ['$wins', '$gamesPlayed'] },
+                    100,
+                  ],
+                },
+                0,
+              ],
+            },
+            totalScore: 1,
+            bestScore: 1,
+            avgScore: {
+              $round: [{ $divide: ['$totalScore', '$gamesPlayed'] }, 1],
+            },
+          },
+        },
+        {
+          $sort: {
+            wins: -1,
+            totalScore: -1,
+            bestScore: -1,
+            name: 1,
+          },
+        },
+        { $limit: limit },
+      ]),
+      Game.countDocuments({
+        status: { $in: ['finished', 'abandoned'] },
+      }),
+    ]);
+
+    return res.status(200).json({
+      leaderboard,
+      totalCompletedGames,
+    });
+  } catch (err) {
+    return res.status(500).json({ error: 'Eroare la preluarea clasamentului.' });
+  }
+});
+
 router.get('/:guid', async (req, res) => {
   try {
     const game = await Game.findOne({ guid: req.params.guid });
